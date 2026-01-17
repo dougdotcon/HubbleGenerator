@@ -7,7 +7,8 @@ import sys
 from pathlib import Path
 
 # Adiciona o diretório atual ao path
-sys.path.insert(0, str(Path(__file__).parent))
+# Adiciona o diretório src ao path
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 def test_imports():
     """Testa se todos os módulos podem ser importados"""

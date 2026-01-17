@@ -1,5 +1,5 @@
 # Configurações da aplicação
-OPENROUTER_API_KEY = "sk-oraasdad
+OPENROUTER_API_KEY = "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"
 
 # Configurações do Hubble
 DEFAULT_TARGET = "M42"

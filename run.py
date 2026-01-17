@@ -7,6 +7,9 @@ import sys
 import subprocess
 from pathlib import Path
 
+# Add src to path
+sys.path.append(str(Path(__file__).parent / "src"))
+
 def check_dependencies():
     """Verifica se as dependências estão instaladas"""
     try:
@@ -14,6 +17,8 @@ def check_dependencies():
         import astropy
         import gradio
         import requests
+        import scipy
+        import skimage
         print("✅ Dependências verificadas")
         return True
     except ImportError as e:

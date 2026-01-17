@@ -3,6 +3,10 @@
 Teste do sistema integrado com seleção inteligente
 """
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
 from hubble_processor import HubbleProcessor
 
 def main():

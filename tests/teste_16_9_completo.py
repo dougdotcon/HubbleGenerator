@@ -3,6 +3,10 @@
 Teste completo do sistema com geração automática 16:9
 """
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
 from hubble_processor import HubbleProcessor
 from openrouter_client import OpenRouterClient
 from converter_16_9 import processar_imagem_16_9

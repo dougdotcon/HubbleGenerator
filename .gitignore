@@ -4,6 +4,8 @@
 .env.production
 .env.staging
 
+finetuning
+
 # Python
 __pycache__/
 *.py[cod]

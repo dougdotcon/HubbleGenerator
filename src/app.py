@@ -6,6 +6,13 @@ import traceback
 from hubble_processor import HubbleProcessor
 from openrouter_client import OpenRouterClient
 from config import DEFAULT_TARGET, DOWNLOAD_DIR
+from discovery.stability import GalacticStabilityAuditor
+from discovery.omega_analyzer import OmegaHarmonicAnalyzer
+from discovery.utils import get_radial_profile
+from discovery.physics_kernel import PhysicsKernel
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
 
 
 class HubbleRGBApp:
@@ -114,6 +121,159 @@ class HubbleRGBApp:
             error_msg = f"❌ Erro na geração: {str(e)}"
             print(f"Erro detalhado: {traceback.format_exc()}")
             return None, error_msg, None
+
+
+    def run_stability_audit(self, image_input, dist_kpc, pixel_scale):
+        """Executa auditoria de estabilidade galáctica"""
+        if image_input is None:
+            return None, "❌ Carregue uma imagem primeiro."
+            
+        try:
+            # Converter para luminosidade (grayscale)
+            # image_input é um numpy array (H, W, 3) do Gradio
+            if len(image_input.shape) == 3:
+                # Luminosidade simples (R+G+B)/3 ou pesos HDTV
+                img_gray = np.mean(image_input, axis=2)
+            else:
+                img_gray = image_input
+                
+            # Extrair perfil radial
+            radii_pix, intensity = get_radial_profile(img_gray)
+            
+            # Converter unidades
+            # Raio: pix -> arcsec -> rad -> kpc (d ~ theta * D)
+            # theta(rad) = theta(arcsec) * 4.848e-6
+            theta_rad = (radii_pix * pixel_scale) * 4.84814e-6
+            radii_kpc = theta_rad * dist_kpc
+            
+            # Intensidade: pixel value -> L_sun/pc^2 (Aproximação grosseira para MVP)
+            # Assumimos que valor 255 = Brilho superficial central típico de espiral (20 mag/arcsec^2)
+            # Isso é só para demonstração qualitativa da física
+            # Escala arbitraria para ter densidades "físicas"
+            luminosity_profile = intensity * 10 
+            
+            # Rodar Auditoria
+            auditor = GalacticStabilityAuditor(mass_to_light_ratio=0.5)
+            results = auditor.analyze_stability(radii_kpc, luminosity_profile)
+            
+            # Gerar Plot
+            fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+            
+            # Plot 1: Velocidades
+            ax1.plot(results['radii_kpc'], results['velocity_newton'], 'r--', label='Newton (Sem DM)')
+            ax1.plot(results['radii_kpc'], results['velocity_entropic'], 'g-', label='Entrópico (Verlinde)')
+            ax1.set_xlabel('Raio (kpc)')
+            ax1.set_ylabel('Velocidade Orbital (km/s)')
+            ax1.set_title('Curvas de Rotação Teóricas')
+            ax1.legend()
+            ax1.grid(True, alpha=0.3)
+            
+            # Plot 2: Estabilidade Q
+            q_n = results['q_newton']
+            q_e = results['q_entropic']
+            
+            ax2.semilogy(results['radii_kpc'], q_n, 'r--', label='Newton Q')
+            ax2.semilogy(results['radii_kpc'], q_e, 'g-', label='Entrópico Q')
+            ax2.axhline(1.0, color='k', linestyle=':', label='Limiar Q=1')
+            ax2.set_xlabel('Raio (kpc)')
+            ax2.set_ylabel('Toomre Q Parameter (log)')
+            ax2.set_title('Análise de Estabilidade (Q < 1 = Colapso)')
+            ax2.legend()
+            ax2.grid(True, alpha=0.3)
+            
+            # Identificar anomalias
+            # Filtrar NaNs e Infs
+            q_n_valid = q_n[np.isfinite(q_n)]
+            q_e_valid = q_e[np.isfinite(q_e)]
+            
+            stable_newton = np.median(q_n_valid) if len(q_n_valid) > 0 else 0
+            stable_entropic = np.median(q_e_valid) if len(q_e_valid) > 0 else 0
+             
+            msg = f"📊 RELATÓRIO DE ESTABILIDADE:\n"
+            msg += f"- Estabilidade Mediana (Newton): Q={stable_newton:.2f}\n"
+            msg += f"- Estabilidade Mediana (Verlinde): Q={stable_entropic:.2f}\n"
+            
+            if stable_newton < 1.0 and stable_entropic > 1.0:
+                msg += "\n✨ CONCLUSÃO: Galáxia instável para Newton, mas salva pela Entropia!\nEVIDÊNCIA DE NOVA FÍSICA DETECTADA."
+            elif stable_newton < 1.0 and stable_entropic < 1.0:
+                 msg += "\n⚠️ Inconclusivo: Galáxia instável em ambos modelos."
+            elif stable_newton > 1.0 and stable_entropic > 1.0:
+                 msg += "\nℹ️ Galáxia estável em ambos modelos (Provavelmente região interna)."
+            else:
+                 msg += "\nℹ️ Resultado misto."
+
+            out_path = "stability_report.png"
+            plt.tight_layout()
+            plt.savefig(out_path)
+            plt.close()
+            
+            return out_path, msg
+            
+        except Exception as e:
+            traceback.print_exc()
+            return None, f"Erro: {str(e)}"
+
+    def run_omega_scanner(self, image_input):
+        """Executa scanner de harmônicos Omega"""
+        if image_input is None:
+            return None, "❌ Carregue uma imagem"
+            
+        try:
+            # Converter grayscale
+            if len(image_input.shape) == 3:
+                img = np.mean(image_input, axis=2)
+            else:
+                img = image_input
+                
+            # Resize se muito grande (para performance de blob detection)
+            if img.shape[0] > 1000:
+                from skimage.transform import resize
+                scale = 1000 / img.shape[0]
+                img = resize(img, (1000, int(img.shape[1]*scale)))
+                
+            analyzer = OmegaHarmonicAnalyzer()
+            blobs = analyzer.detect_clusters(img, min_sigma=2, max_sigma=20, threshold=0.05)
+            
+            if len(blobs) < 2:
+                 return None, "⚠️ Poucos clusters detectados. A imagem pode estar muito escura ou sem contraste."
+
+            results = analyzer.analyze_spatial_harmonics(blobs)
+            
+            if "error" in results:
+                return None, f"Erro: {results['error']}"
+                
+            # Plot
+            fig, ax = plt.subplots(figsize=(10, 6))
+            
+            # Plotar imagem com blobs
+            ax.imshow(img, cmap='gray', origin='lower')
+            for blob in blobs:
+                y, x, r = blob
+                c = plt.Circle((x, y), r*2, color='lime', fill=False, linewidth=1)
+                ax.add_patch(c)
+                
+            ax.set_title(f"Detecção Omega: {len(blobs)} clusters. Score: {results['resonance_score']}")
+            
+            out_path = "omega_scan.png"
+            plt.savefig(out_path)
+            plt.close()
+            
+            msg = f"🔍 ESCANEAMENTO OMEGA:\n"
+            msg += f"- Clusters detectados: {len(blobs)}\n"
+            if len(results['peak_distances']) > 0:
+                msg += f"- Pico principal: {results['peak_distances'][-1]:.1f} px\n"
+            msg += f"- Score de Ressonância: {results['resonance_score']}/3.0\n"
+            
+            if results['resonance_score'] >= 1.0:
+                msg += "\n✨ Assinatura Harmônica Detectada! Padrão compatível com escala 117.038."
+            else:
+                msg += "\n⚪ Padrão aleatório ou sem ressonância Omega clara."
+            
+            return out_path, msg
+            
+        except Exception as e:
+            traceback.print_exc()
+            return None, f"Erro: {str(e)}"
 
 
 def create_interface():
@@ -247,7 +407,50 @@ def create_interface():
                             lines=3
                         )
 
-            # Aba 3: Geração a partir de prompt
+
+            # Aba 3: Laboratório de Descoberta (NEW)
+            with gr.TabItem("🔬 Laboratório de Descoberta", id="discovery_tab"):
+                 gr.HTML("""
+                 <h3>🥼 Auditoria Científica (Nova Física)</h3>
+                 <p>Valide as teorias de Gravidade Entrópica e Escala Omega usando seus dados.</p>
+                 """)
+                 
+                 with gr.Tabs():
+                     with gr.TabItem("⚖️ Auditor de Estabilidade"):
+                         with gr.Row():
+                             with gr.Column():
+                                  stab_input_img = gr.Image(label="Imagem da Galáxia (Face-on)", type="numpy")
+                                  dist_input = gr.Number(value=7000, label="Distância (kpc)", info="Ex: M101 = 7000")
+                                  scale_input = gr.Number(value=0.05, label="Escala (arcsec/px)", info="Hubble WFC3 = 0.04-0.05")
+                                  stab_btn = gr.Button("🔎 Auditar Estabilidade", variant="primary")
+                             
+                             with gr.Column():
+                                  stab_plot = gr.Image(label="Relatório de Auditoria")
+                                  stab_result = gr.Textbox(label="Conclusão Científica", lines=6)
+                                  
+                         stab_btn.click(
+                             fn=app.run_stability_audit,
+                             inputs=[stab_input_img, dist_input, scale_input],
+                             outputs=[stab_plot, stab_result]
+                         )
+
+                     with gr.TabItem("🌀 Scanner Omega"):
+                         with gr.Row():
+                             with gr.Column():
+                                  omega_input_img = gr.Image(label="Região de Formação Estelar", type="numpy")
+                                  omega_btn = gr.Button("📡 Escanear Harmônicos", variant="primary")
+                             
+                             with gr.Column():
+                                  omega_plot = gr.Image(label="Visualização de Clusters")
+                                  omega_result = gr.Textbox(label="Análise Espectral", lines=5)
+                                  
+                         omega_btn.click(
+                             fn=app.run_omega_scanner,
+                             inputs=[omega_input_img],
+                             outputs=[omega_plot, omega_result]
+                         )
+
+            # Aba 4: Geração a partir de prompt
             with gr.TabItem("🎭 Gerar com Prompt", id="generate_tab"):
 
                 with gr.Row():

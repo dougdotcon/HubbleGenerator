@@ -3,6 +3,10 @@
 Teste do novo cliente OpenRouter usando biblioteca OpenAI
 """
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
 from openrouter_client import OpenRouterClient
 import os
 

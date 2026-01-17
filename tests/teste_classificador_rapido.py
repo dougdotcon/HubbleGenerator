@@ -3,6 +3,10 @@
 Teste rápido do classificador de dados do Hubble
 """
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
 from hubble_data_classifier import HubbleDataClassifier
 
 def main():

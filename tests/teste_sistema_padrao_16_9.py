@@ -3,6 +3,10 @@
 Teste do sistema com padrão 16:9 ativado para todas as imagens
 """
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+
 from hubble_processor import HubbleProcessor
 from openrouter_client import OpenRouterClient
 import os
